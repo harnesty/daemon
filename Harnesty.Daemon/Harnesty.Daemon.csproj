@@ -1,0 +1,62 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Shared settings: Directory.Build.props -->
+
+  <!-- The daemon runtime (spec 0090, the daemon runtime and its local enrol
+       command): the supervisor, its local log, the local channel and the
+       enrol command, in one executable that runs on the customer's computer
+       (ADR-0172, the daemon is a governed platform). It references no other
+       project and no package, because Harnesty.Core is a server library and
+       this binary ships through the release mirror of ADR-0175.
+
+       IsAotCompatible turns on the trim and Native AOT analyzers at every
+       build, and Directory.Build.props makes each of their warnings an error.
+       So code that a Native AOT publish cannot compile fails the build, and
+       the install packages of spec 0112 (the daemon release row) take the
+       native publish. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsAotCompatible>true</IsAotCompatible>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <!-- THE NATIVE PUBLISH READS ITS OWN LOCK FILE (spec 0112, the daemon
+       release row). It restores a package the default build does not take, so
+       one lock file for both restores fails one of them under locked mode with
+       NU1004. The identifiers are the targets of the daemon row of
+       devops/publication/release-artifacts.json. -->
+  <PropertyGroup Condition="'$(PublishAot)' == 'true'">
+    <RuntimeIdentifiers>linux-x64;linux-arm64</RuntimeIdentifiers>
+    <NuGetLockFilePath>native/packages.lock.json</NuGetLockFilePath>
+  </PropertyGroup>
+
+  <!-- The component suite reads DaemonPaths, the one place of the paths
+       (spec 0090 criterion 24), and the architecture suite loads this
+       assembly with every other product assembly. The integration suite runs
+       the daemon's own tunnel against the real edges (spec 1698, the daemon
+       tunnel, §3). -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Harnesty.Daemon.Tests" />
+    <InternalsVisibleTo Include="Harnesty.Integration.Tests" />
+  </ItemGroup>
+
+  <!-- THE BOUNDS OF THE RENEWAL AND THE WORDS OF THE LOCAL COMMANDS (spec
+       0628, the supervisor renews its credential, §2.3). Both compile in, so
+       no file on the customer's computer replaces them. -->
+  <ItemGroup>
+    <EmbeddedResource Include="../devops/config/daemon-tunnel.json" LogicalName="Harnesty.Daemon.daemon-tunnel.json" />
+    <EmbeddedResource Include="../content/backend/daemon/cs.json" LogicalName="Harnesty.Daemon.words.cs.json" WithCulture="false" />
+    <EmbeddedResource Include="../content/backend/daemon/en.json" LogicalName="Harnesty.Daemon.words.en.json" WithCulture="false" />
+  </ItemGroup>
+
+  <!-- THE TWO INPUTS OF THE UPDATE (spec 0622, the health-promoted update,
+       §2.4 and §2.7): the key that signs each manifest and the bounds. Both
+       compile in, so no file on the customer's computer replaces them, and a
+       build that finds no key file fails. The daemon suite puts its own two
+       files under the same names (tests/Harnesty.Daemon.Tests/update-inputs.targets). -->
+  <ItemGroup>
+    <EmbeddedResource Include="../devops/config/daemon-update.json" LogicalName="Harnesty.Daemon.daemon-update.json" />
+    <EmbeddedResource Include="../devops/publication/daemon/release-signing-key.pem" LogicalName="Harnesty.Daemon.release-signing-key.pem" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,10 @@
+#!/bin/sh
+# Starts the daemon after an install, and starts the new one after an upgrade.
+# A computer that does not run systemd, such as an image build, takes the
+# files alone.
+set -e
+if [ "$1" = configure ] && [ -d /run/systemd/system ]; then
+  systemctl daemon-reload
+  systemctl enable harnesty-daemon.service
+  systemctl restart harnesty-daemon.service
+fi

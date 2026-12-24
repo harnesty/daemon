@@ -1,0 +1,50 @@
+<!-- Shared build settings for every .NET project in the solution (ADR-0015).
+     Per-project files declare only what genuinely differs (Sdk, OutputType,
+     references, content items), so each thing has one way. -->
+<Project>
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <!-- Fail loud (ADR-0026 applied to the build): every warning — compiler,
+         analyzer, and NuGet (e.g. NU1902 vulnerable dependency) — is a build
+         FAILURE. Warnings are never suppressed project-wide to get green;
+         a genuine false positive gets a targeted, commented pragma. -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- Analyzers at Recommended + code style enforced in build: the root
+         .editorconfig is the one statement of style, and with warnings as
+         errors above, drift is a red build — never a review debate. -->
+    <AnalysisMode>Recommended</AnalysisMode>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <!-- Required for IDE0005 (unnecessary usings) to run in build; doc
+         COMMENTS are not required (CS1591 is off in .editorconfig — a
+         deliberate policy, not a warning dodge). -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- Deterministic, normalized binaries on CI (SourceLink-friendly). -->
+    <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
+    <!-- Deterministic restores (ADR-0023): committed lock files are the
+         restore truth AND the cache key basis (the vendor-recommended
+         pairing). CI restores in locked mode — a dependency-graph change
+         without its lock-file update is a red build, never a silent drift;
+         local restores regenerate locks freely. -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <RestoreLockedMode Condition="'$(CI)' == 'true'">true</RestoreLockedMode>
+    <!-- The build stamp (spec 2846 §2.4). devops/scripts/build-stamp.sh is
+         the one home of the day and the commit, and an image build or a
+         verify job passes them as these two properties. The SDK appends
+         SourceRevisionId to InformationalVersion, so the image answers
+         `2026.11.29+<sha>`. Where neither is set, the SDK default 1.0.0
+         stays. No target here runs a script, so a desk build and the
+         release legs run no bash.
+         THE RESTORE KEEPS 1.0.0. NuGet walks each project for its restore
+         graph with ExcludeRestorePackageImports=true, and it writes the
+         Version of each referenced project into packages.lock.json. A day there results in a
+         lock file that a locked-mode restore refuses with NU1004 (NuGet.targets
+         `_RestoreProjectVersion` of SDK 11.0.100, read 2026-11-30). -->
+    <Version Condition="'$(HarnestyBuildDay)' != '' And '$(ExcludeRestorePackageImports)' != 'true'">$(HarnestyBuildDay)</Version>
+    <SourceRevisionId Condition="'$(HarnestyCommit)' != ''">$(HarnestyCommit)</SourceRevisionId>
+  </PropertyGroup>
+
+</Project>

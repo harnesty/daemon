@@ -1,0 +1,7 @@
+{
+  "probationWindow": "PT10M",
+  "manifestCheckInterval": "PT1H",
+  "liveWorkLimit": "PT24H",
+  "retryAfterRevert": "PT24H",
+  "channels": ["stable"]
+}

@@ -1,0 +1,10 @@
+#!/bin/sh
+# A removal keeps the Machine's key and its enrolment, so a later install is
+# the same Machine. A purge deletes both, and the log.
+set -e
+if [ -d /run/systemd/system ]; then
+  systemctl daemon-reload
+fi
+if [ "$1" = purge ]; then
+  rm -rf /var/lib/harnesty-daemon /var/log/harnesty-daemon
+fi

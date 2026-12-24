@@ -1,0 +1,6 @@
+{
+  "reauthorizeInterval": "PT1M",
+  "unansweredBound": "PT10M",
+  "renewalLeadTime": "PT2M",
+  "renewalBackoffCeiling": "PT30S"
+}

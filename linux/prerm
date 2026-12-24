@@ -1,0 +1,7 @@
+#!/bin/sh
+# Stops the daemon before a removal. An upgrade keeps it running until its
+# postinst restarts it, so the Machine is away for the restart alone.
+set -e
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+  systemctl disable --now harnesty-daemon.service
+fi

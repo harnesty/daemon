@@ -1,0 +1,43 @@
+# The service of the Harnesty daemon on Linux (spec 0112, the daemon release
+# row, §2.2; ADR-0172, the daemon is a governed platform, decision 5).
+[Unit]
+Description=Harnesty daemon
+Documentation=https://github.com/harnesty/daemon
+Wants=network-online.target
+After=network-online.target
+# NO START LIMIT: a limit results in a daemon that stays down after a few fast
+# failures, until a person at that computer starts it.
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart=/usr/lib/harnesty-daemon/harnesty-daemon supervise
+Restart=always
+RestartSec=2
+# The supervisor exits 20 after it replaced its own file with a promoted
+# version (spec 0622, the health-promoted update, §1). It is no failure.
+SuccessExitStatus=20
+# THE STOP GOES TO THE SUPERVISOR ALONE, which ends its payload in order. The
+# processes that remain at the end are killed.
+KillMode=mixed
+TimeoutStopSec=30
+# The daemon reads its three directories from the variables that these lines
+# set (Harnesty.Daemon/DaemonPaths.cs). They hold the Machine's key, so no
+# other account reads them.
+StateDirectory=harnesty-daemon
+StateDirectoryMode=0700
+LogsDirectory=harnesty-daemon
+LogsDirectoryMode=0700
+RuntimeDirectory=harnesty-daemon
+RuntimeDirectoryMode=0700
+UMask=0077
+# NO User LINE AND NO PrivateDevices LINE. The service runs as root: it
+# replaces its own file under /usr/lib, and it opens the TPM, which a common
+# rule gives to the group tss alone. An account outside that group results in a
+# refused enrolment, and a hidden device in a key that falls to a plain file.
+# It also starts the file work of a shared folder under that person's account.
+# NO ProtectSystem LINE: the supervisor writes its own file under /usr/lib, and
+# removal of that right results in a supervisor that no update repairs.
+
+[Install]
+WantedBy=multi-user.target
