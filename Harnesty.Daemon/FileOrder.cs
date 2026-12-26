@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 
@@ -176,6 +177,30 @@ internal sealed record FileOrder(
         }
         return Encoding.UTF8.GetByteCount(name) <= 255;
     }
+
+    /// <summary>
+    /// Whether <paramref name="name"/> holds a character that no screen shows.
+    /// The <c>[Text]</c> rule of the server refuses such a name, so no order
+    /// names it. What that rule admits passes here.
+    /// </summary>
+    internal static bool HoldsHidden(string name)
+    {
+        foreach (var letter in name.EnumerateRunes())
+        {
+            if (Rune.GetUnicodeCategory(letter) is UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator
+                || (Rune.GetUnicodeCategory(letter) == UnicodeCategory.Format && !Shown(letter.Value)))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // The format characters that TextAttribute.cs admits: the two joiners, and
+    // those for which a screen shows a glyph.
+    private static bool Shown(int value) =>
+        value is 0x200C or 0x200D or (>= 0x0600 and <= 0x0605) or 0x06DD or 0x070F or 0x0890 or 0x0891 or 0x08E2
+            or (>= 0xFFF9 and <= 0xFFFB) or 0x110BD or 0x110CD or (>= 0x13430 and <= 0x1343F);
 
     /// <summary>Whether <paramref name="order"/> has the form of an order's
     /// identity.</summary>

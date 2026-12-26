@@ -61,6 +61,9 @@ internal sealed class CapabilityOrders(
 
     private int _orders;
 
+    /// <summary>The orders that run now, without a teardown.</summary>
+    internal int Running => Volatile.Read(ref _orders);
+
     /// <summary>Reports the precondition of each capability, so the Workspace
     /// orders again each teardown that this computer missed. A report that
     /// fails waits for the next open.</summary>

@@ -5,7 +5,8 @@ namespace Harnesty.Daemon;
 // WHAT `forget` REMOVES FROM THIS COMPUTER (spec 0628, the supervisor renews
 // its credential, §2.3): the private key, the state of the credential and the
 // stored Machine. The computer can then enrol again. It sends nothing to the
-// Workspace, where the Machine stands until somebody revokes it.
+// Workspace, where the Machine stands until somebody revokes it. A recorded
+// stop that names a revoke goes into the reply.
 //
 // THE STORED MACHINE GOES LAST, because it names what is left to remove: a
 // later build reads from it which key store holds the key. A crash before that
@@ -22,6 +23,9 @@ internal sealed class ForgetMachine(DaemonPaths paths, LocalLog log, Func<IMachi
     /// <summary>The state of a reply whose Machine is removed.</summary>
     internal const string Forgotten = "forgotten";
 
+    /// <summary>The codes of a Workspace that revoked the Machine.</summary>
+    private static readonly string[] Revoked = ["errors.credential.subject-retired", "errors.daemon.machine-retired"];
+
     /// <summary>The key store did not delete the key, so the key still signs
     /// for the Machine until somebody revokes it in the Workspace.</summary>
     internal const string KeyKept = "daemon-forget-key-kept";
@@ -29,7 +33,8 @@ internal sealed class ForgetMachine(DaemonPaths paths, LocalLog log, Func<IMachi
     /// <summary>Removes the Machine, or answers
     /// <see cref="CredentialState.Absent"/> where this computer holds none. A
     /// key store that refuses keeps its key, and keeps no Machine, and the reply names
-    /// it.</summary>
+    /// it. The reply gives a reason only where the Workspace revoked the Machine
+    /// before.</summary>
     internal ChannelReply Run()
     {
         if (!File.Exists(paths.Machine))
@@ -52,13 +57,18 @@ internal sealed class ForgetMachine(DaemonPaths paths, LocalLog log, Func<IMachi
             kept = KeyKept;
             log.Write("key-store-kept-key", failure.GetType().Name);
         }
+        // THE RECORD KNOWS A REVOKE, and it goes now. Removal of this results in
+        // a person who looks in the Workspace for a Machine to revoke that is
+        // revoked already.
+        var ended = stored is null ? null : CredentialState.Read(paths, log, stored.Machine);
+        var revoked = ended is { State: CredentialState.Stopped, Code: { } code } && Revoked.Contains(code) ? code : null;
         CredentialState.Clear(paths);
         // THE LOG NAMES THE MACHINE BEFORE THE FILE GOES, so the identity a
         // person revokes in the Workspace is never lost.
         log.Write("machine-forgotten", stored?.Machine);
         File.Delete(paths.MachineWriting);
         File.Delete(paths.Machine);
-        return new ChannelReply(stored?.Machine, null, State: Forgotten, KeptKey: kept, Host: stored?.WorkspaceHost);
+        return new ChannelReply(stored?.Machine, null, State: Forgotten, Reason: revoked, KeptKey: kept, Host: stored?.WorkspaceHost);
     }
 
     /// <summary>The stored Machine, or null where the file does not read. A

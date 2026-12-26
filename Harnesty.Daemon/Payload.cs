@@ -35,6 +35,20 @@ internal static class Payload
     /// lost.</summary>
     private const int MostWaiting = 1024;
 
+    /// <summary>The pause between two counts of the work that runs. A line for
+    /// each order would pass <see cref="PayloadProcess.MostLines"/> on a busy
+    /// computer.</summary>
+    internal static readonly TimeSpan CountPause = TimeSpan.FromSeconds(1);
+
+    /// <summary>The payload did not start the errand, because no tunnel
+    /// stands.</summary>
+    internal const string Refused = "errand-refused";
+
+    /// <summary>The longest load of a release payload. It ends before the
+    /// supervisor stops waiting for it. Removal of this results in a second load
+    /// beside the first one.</summary>
+    internal static readonly TimeSpan LoadWait = TimeSpan.FromMinutes(55);
+
     /// <summary>The longest answer of the host that the pipe carries. JSON
     /// writes a character in six bytes at most, so the line stays below
     /// <see cref="PayloadPipe.LineLimit"/>.</summary>
@@ -64,7 +78,13 @@ internal static class Payload
         var report = new DaemonReport(TimeProvider.System);
         // THE STORE IS OPENED AT EACH GRANT, because the stored Machine names
         // it, and this process can start before the enrolment.
-        var transport = new TunnelTransport(http);
+        // A PAYLOAD ON TRIAL STATES NO VERSION, because this computer does not
+        // run it yet: it can still revert, and the owner can have held another
+        // version while it waited. Its promotion states it. Removal of this
+        // results in a host that takes the trial for the version that runs.
+        // The word stays with the process, so a promoted payload states none
+        // until its next start, and no version is no sign of an old daemon.
+        var transport = new TunnelTransport(http, trial ? null : UpdateSettings.Version);
         IMachineKeyStore Open() => MachineKeyStore.ForThisHost(paths, log);
         var renewal = new CredentialRenewal(
             paths, log, new WorkspaceGrant(http, Open, TimeProvider.System), report, RenewalSettings.Embedded(),
@@ -83,6 +103,7 @@ internal static class Payload
 
         using var stop = new CancellationTokenSource();
         var held = tunnel.RunAsync(stop.Token);
+        var counted = CountAsync(() => orders.Running, Say, TimeProvider.System, stop.Token);
         var heard = HearAsync(
             input, tunnel, report, Say, message => _ = message.Kind == PayloadPipe.Command
                 ? RunCommandAsync(message, commands, Say, stop.Token)
@@ -103,9 +124,28 @@ internal static class Payload
             exit = 1;
         }
         await orders.StopAsync();
+        await counted;
         waiting.Writer.Complete();
         await saying;
         return exit;
+    }
+
+    /// <summary>States the work that runs, each time its number changed, until
+    /// <paramref name="stop"/>. The supervisor waits for it before an
+    /// update.</summary>
+    internal static async Task CountAsync(
+        Func<int> running, Action<PipeMessage> say, TimeProvider clock, CancellationToken stop)
+    {
+        var said = 0;
+        while (!stop.IsCancellationRequested)
+        {
+            if (running() is var now && now != said)
+            {
+                said = now;
+                say(new PipeMessage(PayloadPipe.Streams, Id: now));
+            }
+            await Task.Delay(CountPause, clock, stop).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
     }
 
     private static async Task HearAsync(
@@ -180,13 +220,28 @@ internal static class Payload
             }
             else if (errand is { Name: { } digest, Value: { } path, Size: { } size } && tunnel.WorkspaceHost is { } host)
             {
-                await using var file = OwnerOnlyFile.Create(path);
-                await transport.FetchAsync(host, digest, size, file, stop);
-                file.Flush(flushToDisk: true);
+                using var bound = CancellationTokenSource.CreateLinkedTokenSource(stop);
+                bound.CancelAfter(LoadWait);
+                var whole = false;
+                try
+                {
+                    await using var file = OwnerOnlyFile.Create(path);
+                    await transport.FetchAsync(host, digest, size, file, bound.Token);
+                    file.Flush(flushToDisk: true);
+                    whole = true;
+                }
+                finally
+                {
+                    if (!whole)
+                    {
+                        // A HALF FILE KEEPS ITS ROOM on a disk that is full.
+                        OwnerOnlyFile.Discard(path);
+                    }
+                }
             }
             else
             {
-                failed = "errand-refused";
+                failed = Refused;
             }
         }
         catch (TunnelEndedException refusal)

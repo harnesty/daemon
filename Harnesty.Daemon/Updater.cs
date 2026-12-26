@@ -24,9 +24,11 @@ namespace Harnesty.Daemon;
 /// <param name="settings">The bounds.</param>
 /// <param name="log">The local log.</param>
 /// <param name="clock">The clock.</param>
+/// <param name="room">Answers the free bytes at a directory, or null where the
+/// system states none. A test states its own.</param>
 internal sealed class Updater(
     DaemonPaths paths, UpdateSlots slots, PayloadKeeper keeper, ECDsa? key, UpdateSettings settings, LocalLog log,
-    TimeProvider clock)
+    TimeProvider clock, Func<string, long?>? room = null)
 {
     /// <summary>The frame that asks for the manifest.</summary>
     private const string ManifestFrame = """{"kind":"update-manifest"}""";
@@ -35,8 +37,9 @@ internal sealed class Updater(
     /// the payload's own.</summary>
     private static readonly TimeSpan AnswerWait = TimeSpan.FromMinutes(1);
 
-    /// <summary>The longest download.</summary>
-    private static readonly TimeSpan FetchWait = TimeSpan.FromHours(1);
+    /// <summary>The longest wait for a download. It is longer than the
+    /// payload's own bound.</summary>
+    private static readonly TimeSpan FetchWait = Payload.LoadWait + TimeSpan.FromMinutes(5);
 
     /// <summary>The pause between two looks at the payload's state, and the
     /// shortest pause between two turns.</summary>
@@ -55,7 +58,19 @@ internal sealed class Updater(
     /// serve.</summary>
     private const string KindUnknown = "errors.tunnel.kind-unknown";
 
+    /// <summary>The loads of one payload that start no trial before it waits as
+    /// a failed version does. The second one follows at the next check, so one lost
+    /// connection holds back no repair of the security.</summary>
+    private const int MostLoads = 2;
+
+    /// <summary>The copies of a payload that an update writes: the slot, and
+    /// the file beside the supervisor's own executable.</summary>
+    private const int Copies = 2;
+
     private int _refusals;
+
+    /// <summary>The payload whose loads started no trial yet.</summary>
+    private (string Sha256, int Times, long At)? _unloaded;
 
     /// <summary>Runs the updates until <paramref name="stop"/>. It answers
     /// true at once where it replaced the supervisor's own executable, and
@@ -201,13 +216,51 @@ internal sealed class Updater(
         {
             return false;
         }
-        log.Write("update-found", payload.Version);
-        var fetch = new PipeMessage(PayloadPipe.Fetch, payload.Sha256, paths.SlotWriting, Size: payload.Size);
-        if (await AskAsync(fetch, FetchWait, stop) is null)
+        if (_unloaded is { } last && last.Sha256 == payload.Sha256 && last.Times >= MostLoads
+            && clock.GetElapsedTime(last.At) < settings.Retry)
         {
             return false;
         }
-        if (slots.Stage(payload) is not { } slot)
+        // THE ROOM IS READ BEFORE THE LOAD. Removal of this results in a full
+        // disk that loads the same payload again and again, and the Workspace
+        // pays for each one.
+        if ((room ?? Room)(paths.Slots) is { } free && free < Copies * payload.Size)
+        {
+            log.Write("update-no-room", payload.Version);
+            return false;
+        }
+        log.Write("update-found", payload.Version);
+        var fetch = new PipeMessage(PayloadPipe.Fetch, payload.Sha256, paths.SlotWriting, Size: payload.Size);
+        // A LOAD COUNTS BEFORE IT STARTS, and only the start of its trial takes
+        // the count back. Removal of this results in a file that something on
+        // this computer removes, and that is loaded and paid again at each
+        // check.
+        var before = _unloaded;
+        _unloaded = (
+            payload.Sha256, before is { } prior && prior.Sha256 == payload.Sha256 ? prior.Times + 1 : 1, clock.GetTimestamp());
+        if (await AskAsync(fetch, FetchWait, stop) is not { Name: null } and var failed)
+        {
+            // AN OLDER PAYLOAD LEAVES ITS HALF FILE, so this half removes it
+            // too.
+            OwnerOnlyFile.Discard(paths.SlotWriting);
+            if (failed?.Name is { } word
+                && (word == Payload.Refused || word.StartsWith(TunnelTransport.StatusWord, StringComparison.Ordinal)))
+            {
+                // The host sent no byte of the payload.
+                _unloaded = before;
+            }
+            return false;
+        }
+        string? slot;
+        try
+        {
+            slot = slots.Stage(payload);
+        }
+        catch (Exception refused) when (refused is IOException or UnauthorizedAccessException)
+        {
+            return Refuse("slot-refused");
+        }
+        if (slot is null)
         {
             return Refuse("payload-digest");
         }
@@ -221,6 +274,19 @@ internal sealed class Updater(
         return true;
     }
 
+    private static long? Room(string directory)
+    {
+        try
+        {
+            return new DriveInfo(directory).AvailableFreeSpace;
+        }
+        catch (Exception unread) when (unread is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            // A load that finds no room then fails by itself.
+            return null;
+        }
+    }
+
     /// <summary>The file a trial starts, or null. A <c>forget</c> can run
     /// during the download, and a new payload then reaches no Workspace, so its
     /// trial would record a sound version as faulty.</summary>
@@ -232,11 +298,15 @@ internal sealed class Updater(
         {
             _ = Refuse(enrolled ? "slot-changed" : "not-enrolled");
         }
+        else
+        {
+            _unloaded = null;
+        }
         return path;
     }
 
-    /// <summary>Waits until the payload holds no open data stream, so an update
-    /// ends no session a person works in. <b>The wait has a bound</b>, because
+    /// <summary>Waits until the payload runs no order and holds no open data
+    /// stream, so an update ends no work of a person. <b>The wait has a bound</b>, because
     /// a computer that is always busy would otherwise never take a repair of
     /// its security.</summary>
     private async Task UntilIdleAsync(CancellationToken stop)
@@ -248,8 +318,8 @@ internal sealed class Updater(
         }
     }
 
-    /// <summary>Gives the payload one errand, and answers null where it
-    /// failed, which the log then names.</summary>
+    /// <summary>Gives the payload one errand. The answer holds the word of a
+    /// failure, or is null where none came, and the log names both.</summary>
     private async Task<PipeMessage?> AskAsync(PipeMessage errand, TimeSpan bound, CancellationToken stop)
     {
         var answer = keeper.Current is { } payload ? await payload.AskAsync(errand, bound, stop) : null;
@@ -258,7 +328,7 @@ internal sealed class Updater(
             return answer;
         }
         log.Write("update-" + errand.Kind + "-failed", Enrolment.IsWord(answer?.Name) ? answer!.Name : "no-answer");
-        return null;
+        return answer;
     }
 
     private bool Refuse(string word)

@@ -47,6 +47,13 @@ Removing the package keeps the shared folder and the access you gave. To end it,
 
 A removal on the computer does not revoke the Machine. Revoke it in your Workspace too.
 
+## What the service needs and what it stores
+
+- **Connections:** the service opens only outgoing connections, on port 443, to your Workspace address and to `id.harnesty.com`. The connection to your Workspace uses HTTP/2. Its updates come from your Workspace address.
+- **Rights:** the service itself runs as root, for example to update itself. It lists, reads and writes files in the shared folder under the account you name, never as root.
+- **Files:** the program is in `/usr/lib/harnesty-daemon`, its key and settings are in `/var/lib/harnesty-daemon`, and its log is in `/var/log/harnesty-daemon`. Only root can read the last two.
+- **Version:** the service updates itself, so `apt` can show an older version than the one that runs. `sudo harnesty-daemon status` shows the right one.
+
 ## Share a folder
 
 No Agent reaches a file on this computer until three things are true: `Files` is on for this Machine on the Gateway page of your Workspace, an administrator of this computer shares a folder, and an owner of the Workspace, or the person who connected this computer, gives an Agent access to it.

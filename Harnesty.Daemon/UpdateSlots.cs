@@ -80,6 +80,8 @@ internal sealed class UpdateSlots
     internal static UpdateSlots Open(DaemonPaths paths, LocalLog log, string installed)
     {
         OwnerOnlyFile.Discard(Aside(installed));
+        // A load that a stop cut off leaves its half file.
+        OwnerOnlyFile.Discard(paths.SlotWriting);
         var digest = Digest(installed);
         SlotState? stored = null;
         try

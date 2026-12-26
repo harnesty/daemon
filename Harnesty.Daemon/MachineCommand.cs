@@ -79,6 +79,15 @@ internal static class MachineCommand
     /// this computer knows neither its identity nor its Workspace.</summary>
     internal const string ForgottenUnread = "state.forgotten-unread";
 
+    /// <summary>The words of a Machine that the Workspace revoked before this
+    /// computer forgot it.</summary>
+    internal const string ForgottenRevoked = "state.forgotten-revoked";
+
+    /// <summary>The words of a Machine whose own fresh assertion the Workspace
+    /// refused for its age. A wrong clock causes it, and so does a sleep between the
+    /// signature and the request, so the words claim no certainty.</summary>
+    internal const string ClockDoubt = "state.retrying-clock";
+
     /// <summary>The person did not confirm.</summary>
     internal const string Declined = "daemon-forget-declined";
 
@@ -138,7 +147,13 @@ internal static class MachineCommand
         return reply.Code is { } code
             ? Refuse(code, EnrolCommand.Refused)
             : Print(
-                reply, reply is { State: ForgetMachine.Forgotten, Host: null } ? ForgottenUnread : "state." + reply.State,
+                reply, reply switch
+                {
+                    { State: ForgetMachine.Forgotten, Host: null } => ForgottenUnread,
+                    { State: ForgetMachine.Forgotten, Reason: not null } => ForgottenRevoked,
+                    { State: CredentialState.Retrying, Reason: WorkspaceGrant.AssertionExpired } => ClockDoubt,
+                    _ => "state." + reply.State,
+                },
                 EnrolCommand.Enrolled);
 
         int Refuse(string code, int exit) => Print(new ChannelReply(null, code), code, exit);
@@ -153,7 +168,9 @@ internal static class MachineCommand
                 streams.Words?.WriteLine(words.Of(
                     answer.TunnelReason == ConnectionsPaused ? PausedWords : TunnelWords + tunnel, ("reason", answer.TunnelReason), ("host", answer.Host)));
             }
-            if (answer.KeptKey is { } kept)
+            // A KEY OF A REVOKED MACHINE signs for nothing, so nobody has to
+            // stop it.
+            if (answer is { KeptKey: { } kept, Reason: null })
             {
                 streams.Words?.WriteLine(words.Of(kept));
             }

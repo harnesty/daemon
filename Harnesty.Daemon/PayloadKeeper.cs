@@ -47,6 +47,11 @@ internal sealed class PayloadKeeper(Func<string> executable, LocalLog log, Paylo
 {
     private static readonly TimeSpan Look = TimeSpan.FromMilliseconds(250);
 
+    /// <summary>The shortest wait before the old payload stops. It is longer
+    /// than the pause between two counts of a payload, so an order that began
+    /// directly before the change is counted.</summary>
+    private static readonly TimeSpan Counted = 2 * Payload.CountPause;
+
     /// <summary>An update is on trial, so no <c>forget</c> runs now.</summary>
     internal const string UpdateRunning = "daemon-update-running";
 
@@ -64,6 +69,9 @@ internal sealed class PayloadKeeper(Func<string> executable, LocalLog log, Paylo
     private volatile PayloadProcess? _current;
     private volatile TaskCompletionSource<PayloadTrial> _offered = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool _told;
+
+    /// <summary>The wait for the orders of an old payload, or null.</summary>
+    private volatile Finishing? _finishing;
 
     /// <summary>The payload that runs, or null between two runs.</summary>
     internal PayloadProcess? Current => _current;
@@ -98,6 +106,14 @@ internal sealed class PayloadKeeper(Func<string> executable, LocalLog log, Paylo
                     return new ChannelReply(null, confirms ? LocalConfirm.TunnelClosed : NotReady);
                 }
                 await Task.Delay(Look, clock, cancellationToken);
+            }
+            if (command.Request.Verb == LocalShare.UnshareVerb && _finishing is { } finishing)
+            {
+                // A FOLDER TAKEN BACK TAKES NO LATER WRITE, so the old payload
+                // finishes nothing more.
+                finishing.Cut.TrySetResult();
+                await finishing.Over.Task.WaitAsync(cancellationToken);
+                payload = _current ?? payload;
             }
             var errand = new PipeMessage(
                 PayloadPipe.Command, Value: JsonSerializer.Serialize(command, DaemonJson.Default.PayloadCommand));
@@ -267,13 +283,30 @@ internal sealed class PayloadKeeper(Func<string> executable, LocalLog log, Paylo
                     if (!opened)
                     {
                         opened = true;
-                        _current = next;
-                        endedLiveWork = running is { Streams: > 0 };
                         if (running is not null)
                         {
-                            await StopAsync(running);
-                            running = null;
+                            var finishing = new Finishing();
+                            _finishing = finishing;
+                            _current = next;
+                            try
+                            {
+                                if (!await FinishedAsync(running, next, stopped, finishing.Cut.Task))
+                                {
+                                    // THE OLD PAYLOAD RUNS ON where the new one
+                                    // ended or the supervisor stops.
+                                    continue;
+                                }
+                                endedLiveWork = running.Streams > 0;
+                                await StopAsync(running);
+                                running = null;
+                            }
+                            finally
+                            {
+                                _finishing = null;
+                                finishing.Over.TrySetResult();
+                            }
                         }
+                        _current = next;
                     }
                     if (clock.GetElapsedTime(since) >= trial.Window)
                     {
@@ -307,6 +340,40 @@ internal sealed class PayloadKeeper(Func<string> executable, LocalLog log, Paylo
         }
         trial.Over.TrySetResult();
         return running;
+    }
+
+    /// <summary>Waits for the orders <paramref name="running"/> still runs, up
+    /// to <see cref="PayloadWaits.Finish"/> or <paramref name="cut"/>. It
+    /// answers false where the new payload ended or the supervisor stops.
+    /// Removal of this results in a write that is cut off, and an Agent that
+    /// never hears what became of it. <b>The wait ends with the old tunnel</b>,
+    /// whose orders end too. Removal of that results in an old payload that
+    /// opens another tunnel after the new one, and a Workspace that reads the
+    /// Machine as not connected once it stops.</summary>
+    private async Task<bool> FinishedAsync(PayloadProcess running, PayloadProcess next, Task stopped, Task cut)
+    {
+        var began = clock.GetTimestamp();
+        TimeSpan elapsed;
+        while ((elapsed = clock.GetElapsedTime(began)) < waits.Finish && !running.Ended.IsCompleted
+            && !cut.IsCompleted && running.TunnelOpen && (elapsed < Counted || running.Streams > 0))
+        {
+            await Task.WhenAny(next.Ended, stopped, running.Ended, cut, Task.Delay(Look, clock, CancellationToken.None));
+            if (next.Ended.IsCompleted || stopped.IsCompleted)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>One wait for the orders of an old payload.</summary>
+    private sealed class Finishing
+    {
+        /// <summary>Ends the wait before its bound.</summary>
+        internal TaskCompletionSource Cut { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Completes after the old payload stopped.</summary>
+        internal TaskCompletionSource Over { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
     private async Task StopAsync(PayloadProcess payload)

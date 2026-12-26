@@ -72,8 +72,8 @@ internal static class PayloadPipe
     /// the word of a failure, or absent.</summary>
     internal const string Answer = "answer";
 
-    /// <summary>Up: <c>Id</c> data streams are open. An update waits for
-    /// their end.</summary>
+    /// <summary>Up: <c>Id</c> orders run or data streams are open. An update
+    /// waits for their end.</summary>
     internal const string Streams = "streams";
 
     /// <summary>The state of a tunnel that stands.</summary>

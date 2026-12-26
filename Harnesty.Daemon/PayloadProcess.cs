@@ -23,6 +23,10 @@ internal sealed record PayloadWaits(TimeSpan Probe, TimeSpan Answer, TimeSpan St
     /// runs.</summary>
     internal TimeSpan Ready { get; init; } = TimeSpan.FromSeconds(10);
 
+    /// <summary>The longest wait of a replacement for the orders that the old
+    /// payload still runs. It is the longest order.</summary>
+    internal TimeSpan Finish { get; init; } = TimeSpan.FromSeconds(FileOrder.MostSeconds);
+
     /// <summary>The bounds of the supervisor.</summary>
     internal static PayloadWaits Default { get; } = new(
         TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(8),
@@ -83,7 +87,7 @@ internal sealed class PayloadProcess : IAsyncDisposable
     /// none stands.</summary>
     internal long? TunnelSince => Interlocked.Read(ref _tunnelSince) is not 0 and var since ? since : null;
 
-    /// <summary>The open data streams the payload last stated.</summary>
+    /// <summary>The orders and data streams the payload last stated.</summary>
     internal long Streams => Interlocked.Read(ref _streams);
 
     /// <summary>Starts <paramref name="executable"/> as the payload, on trial

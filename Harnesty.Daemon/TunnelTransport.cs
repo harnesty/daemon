@@ -41,13 +41,20 @@ internal interface ITunnelConnection : IAsyncDisposable
 
 /// <summary>The one transport.</summary>
 /// <param name="http">The client <see cref="CreateClient"/> built.</param>
-internal sealed class TunnelTransport(HttpClient http) : ITunnelTransport
+/// <param name="version">The version each open states, or null where it states
+/// none.</param>
+internal sealed class TunnelTransport(HttpClient http, string? version = null) : ITunnelTransport
 {
     /// <summary>The route of the host's tunnel edge.</summary>
     internal const string TunnelPath = "/api/daemon/tunnel";
 
     /// <summary>The route of a release payload, before its digest.</summary>
     internal const string ReleasePath = "/_daemon/releases/";
+
+    /// <summary>The header of the open that states the version of the payload
+    /// that holds the tunnel. The host reads it as this computer's own word: it
+    /// chooses a message form, and it grants nothing.</summary>
+    internal const string VersionHeader = "Harnesty-Daemon-Version";
 
     /// <summary>The longest silence inside a download.</summary>
     private static readonly TimeSpan FetchStall = TimeSpan.FromMinutes(1);
@@ -100,6 +107,12 @@ internal sealed class TunnelTransport(HttpClient http) : ITunnelTransport
             Content = body,
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential.Value);
+        // EACH OPEN STATES IT ANEW, because an update or a revert changes the
+        // payload between two tunnels of one computer.
+        if (version is not null)
+        {
+            request.Headers.TryAddWithoutValidation(VersionHeader, version);
+        }
         request.Headers.TE.Add(new TransferCodingWithQualityHeaderValue("trailers"));
         HttpResponseMessage? response = null;
         try
@@ -108,7 +121,7 @@ internal sealed class TunnelTransport(HttpClient http) : ITunnelTransport
             if (!response.IsSuccessStatusCode || response.Content.Headers.ContentType?.MediaType != ContentType)
             {
                 throw new TunnelEndedException(
-                    "http-" + ((int)response.StatusCode).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    StatusWord + ((int)response.StatusCode).ToString(System.Globalization.CultureInfo.InvariantCulture));
             }
             return new Connection(request, body, response, await response.Content.ReadAsStreamAsync(cancellationToken));
         }
@@ -120,6 +133,10 @@ internal sealed class TunnelTransport(HttpClient http) : ITunnelTransport
             throw;
         }
     }
+
+    /// <summary>Starts the word of a request that the host answered with a
+    /// status and nothing else.</summary>
+    internal const string StatusWord = "http-";
 
     /// <summary>
     /// Downloads one release payload of <paramref name="size"/> bytes to
@@ -140,7 +157,7 @@ internal sealed class TunnelTransport(HttpClient http) : ITunnelTransport
         if (!response.IsSuccessStatusCode)
         {
             throw new TunnelEndedException(
-                "http-" + ((int)response.StatusCode).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                StatusWord + ((int)response.StatusCode).ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
         await using var body = await response.Content.ReadAsStreamAsync(cancellationToken);
         using var stalled = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -267,12 +284,16 @@ internal sealed class TunnelTransport(HttpClient http) : ITunnelTransport
         {
             // THE END OF THE HALF GOES FIRST, and the host then ends its own,
             // so it reads the daemon's end and not a reset. A host that does
-            // not answer is left after the bound.
+            // not answer is left after the bound. THE REST IS READ AS BYTES,
+            // because a stop can end a read between the header of a message
+            // and its body. Removal of this results in a body read as a
+            // header, and in a reset in place of the end.
             body.Complete();
             using var bound = new CancellationTokenSource(EndWait);
             try
             {
-                while (await ReceiveAsync(bound.Token) is not null)
+                var rest = new byte[4096];
+                while (await inbound.ReadAsync(rest, bound.Token) > 0)
                 {
                 }
             }

@@ -139,7 +139,9 @@ internal static class FileWork
 
     /// <summary>The entry of <paramref name="name"/>, or null where a list
     /// leaves it out: a dot name, a name no order can state, and everything
-    /// that is no regular file and no folder.</summary>
+    /// that is no regular file and no folder. <b>A page that ends with a name
+    /// the server refuses has no next page</b>, so a hidden character leaves
+    /// the name out.</summary>
     [SupportedOSPlatform("linux")]
     private static FileEntry? Entry(SafeFileHandle folder, byte[] name)
     {
@@ -148,7 +150,7 @@ internal static class FileWork
             return null;
         }
         var text = Encoding.UTF8.GetString(name);
-        if (!FileOrder.IsName(text))
+        if (!FileOrder.IsName(text) || FileOrder.HoldsHidden(text))
         {
             return null;
         }
